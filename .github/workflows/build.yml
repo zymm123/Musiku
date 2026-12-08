@@ -14,7 +14,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - run: gradle assembleDebug --no-daemon
+      - name: Build
+        run: |
+          set +e
+          gradle assembleDebug --no-daemon --console=plain > build.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            msg=$(grep -E "^e: " build.log | head -8 | sed 's#file:///home/runner/work/Musiku/Musiku/##' | tr '\n' '|')
+            echo "::error::KOTLIN: $msg"
+            why=$(grep -A4 "What went wrong" build.log | head -6 | tr '\n' '|')
+            echo "::error::GRADLE: $why"
+          fi
+          exit $code
       - run: cp app/build/outputs/apk/debug/app-debug.apk JiMusik.apk
       - uses: softprops/action-gh-release@v2
         with:
