@@ -2,11 +2,16 @@ package com.musikku
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import org.schabi.newpipe.extractor.localization.Localization
+import java.util.concurrent.ConcurrentHashMap
 
 data class Song(
     val title: String,
@@ -17,7 +22,9 @@ data class Song(
 
 object MusicRepository {
     private var ready = false
+    private val cache = ConcurrentHashMap<String, StreamInfo>()
 
+    @Synchronized
     private fun init() {
         if (!ready) {
             NewPipe.init(YtDownloader(), Localization("id", "ID"))
@@ -29,27 +36,41 @@ object MusicRepository {
         title = name,
         artist = uploaderName ?: "",
         url = url,
-        thumbnail = thumbnails.firstOrNull()?.url
+        thumbnail = thumbnails.maxByOrNull { it.height }?.url
     )
+
+    private fun info(url: String): StreamInfo {
+        init()
+        cache[url]?.let { return it }
+        val i = StreamInfo.getInfo(ServiceList.YouTube, url)
+        if (cache.size > 20) cache.clear()
+        cache[url] = i
+        return i
+    }
+
+    fun clearCache() {
+        cache.clear()
+    }
 
     suspend fun search(query: String): List<Song> = withContext(Dispatchers.IO) {
         init()
-        val info = org.schabi.newpipe.extractor.search.SearchInfo.getInfo(
+        val result = SearchInfo.getInfo(
             ServiceList.YouTube,
             ServiceList.YouTube.searchQHFactory.fromQuery(query)
         )
-        info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSong() }
+        result.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSong() }
     }
 
-    suspend fun audioUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
-        init()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-        info.audioStreams.maxByOrNull { it.averageBitrate }!!.content
+    fun audioUrlSync(videoUrl: String): String {
+        val all: List<AudioStream> = info(videoUrl).audioStreams
+        val prog = all.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }.ifEmpty { all }
+        val best = prog.filter { it.format == MediaFormat.M4A }.ifEmpty { prog }
+            .maxByOrNull { it.averageBitrate }
+            ?: throw IllegalStateException("Audio tidak ditemukan")
+        return best.content
     }
 
     suspend fun related(videoUrl: String): List<Song> = withContext(Dispatchers.IO) {
-        init()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-        info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSong() }
+        info(videoUrl).relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSong() }
     }
 }
