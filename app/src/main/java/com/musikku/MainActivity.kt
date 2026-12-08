@@ -525,4 +525,277 @@ class MainActivity : ComponentActivity() {
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Fg,
                     unfocusedBorderColor = Color(0xFF444444),
-                    cursorCol
+                    cursorColor = Fg,
+                    unfocusedTextColor = Fg,
+                    focusedPlaceholderColor = Dim,
+                    unfocusedPlaceholderColor = Dim
+                )
+            )
+            if (searching) {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().padding(top = 8.dp), color = Fg, trackColor = Panel
+                )
+            }
+            if (results.isEmpty() && !searching) {
+                Text(
+                    "Ketik judul lagu atau artis, lalu tekan cari.",
+                    color = Dim, modifier = Modifier.padding(16.dp)
+                )
+            }
+            LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
+                items(results) { SongRow(it) }
+            }
+        }
+    }
+
+    @Composable
+    private fun LibraryScreen() {
+        var sub by remember { mutableIntStateOf(0) }
+        val list = if (sub == 0) favorites.toList() else history.toList()
+        Column(Modifier.fillMaxSize()) {
+            SectionTitle("Koleksi")
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Favorit (${favorites.size})", sub == 0) { sub = 0 }
+                Pill("Riwayat", sub == 1) { sub = 1 }
+            }
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("▶ Putar semua", true) { playList(list, false) }
+                Pill("Acak", false) { playList(list, true) }
+            }
+            if (list.isEmpty()) {
+                Text(
+                    if (sub == 0) "Belum ada favorit. Tap ♥ di lagu mana pun."
+                    else "Belum ada riwayat putar.",
+                    color = Dim, modifier = Modifier.padding(16.dp)
+                )
+            }
+            LazyColumn(Modifier.weight(1f)) {
+                items(list) { SongRow(it) }
+            }
+        }
+    }
+
+    @Composable
+    private fun MiniPlayer(onOpen: () -> Unit) {
+        Column(
+            Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                .glow(10.dp, 14.dp, 0.2f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Panel)
+                .clickable(onClick = onOpen)
+        ) {
+            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(curArt, Modifier.size(44.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(curTitle, color = Fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(curArtist, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { togglePlay() }) {
+                    Icon(
+                        if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        null, tint = Fg
+                    )
+                }
+                IconButton(onClick = { controller?.seekToNext() }) {
+                    Icon(Icons.Default.SkipNext, null, tint = Fg)
+                }
+            }
+            if (loading) {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().height(2.dp), color = Fg, trackColor = Panel
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun PlayerScreen(onClose: () -> Unit) {
+        var pos by remember { mutableLongStateOf(0L) }
+        var dur by remember { mutableLongStateOf(0L) }
+        var dragging by remember { mutableStateOf(false) }
+        var drag by remember { mutableFloatStateOf(0f) }
+        var sleepMenu by remember { mutableStateOf(false) }
+
+        LaunchedEffect(controller) {
+            while (true) {
+                val c = controller
+                if (c != null) {
+                    if (!dragging) pos = c.currentPosition
+                    dur = c.duration.coerceAtLeast(0L)
+                }
+                delay(400)
+            }
+        }
+
+        val queue = remember(queueVer, curUrl) {
+            val c = controller
+            if (c == null) emptyList<Pair<Int, MediaItem>>()
+            else ((c.currentMediaItemIndex + 1) until c.mediaItemCount)
+                .map { it to c.getMediaItemAt(it) }.take(60)
+        }
+
+        LazyColumn(
+            Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
+        ) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Default.KeyboardArrowDown, null, tint = Fg, modifier = Modifier.size(32.dp))
+                    }
+                    Text(
+                        "Sedang diputar", color = Dim, fontSize = 13.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.weight(1f)
+                    )
+                    Box {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            sleepLabel?.let { Text(it, color = Fg, fontSize = 12.sp) }
+                            IconButton(onClick = { sleepMenu = true }) {
+                                Icon(Icons.Default.Bedtime, null, tint = if (sleepLabel != null) Fg else Dim)
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = sleepMenu,
+                            onDismissRequest = { sleepMenu = false },
+                            modifier = Modifier.background(Panel)
+                        ) {
+                            listOf(15, 30, 45, 60).forEach { m ->
+                                DropdownMenuItem(
+                                    text = { Text("$m menit", color = Fg) },
+                                    onClick = { setSleep(m); sleepMenu = false }
+                                )
+                            }
+                            if (sleepLabel != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Matikan timer", color = Fg) },
+                                    onClick = { setSleep(null); sleepMenu = false }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Cover(
+                    curArt,
+                    Modifier.fillMaxWidth().padding(28.dp).aspectRatio(1f).glow(26.dp, 20.dp, 0.35f),
+                    radius = 20.dp
+                )
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            curTitle, color = Fg, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(curArtist, color = Dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { toggleFav(currentSong()) }) {
+                        Icon(
+                            if (isFav(curUrl)) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            null, tint = Fg
+                        )
+                    }
+                }
+            }
+            item {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Slider(
+                        value = if (dragging) drag
+                        else if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+                        onValueChange = { dragging = true; drag = it },
+                        onValueChangeFinished = {
+                            val target = (drag * dur).toLong()
+                            controller?.seekTo(target)
+                            pos = target
+                            dragging = false
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Fg,
+                            activeTrackColor = Fg,
+                            inactiveTrackColor = Color(0xFF3A3A3A)
+                        )
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(fmt(if (dragging) (drag * dur).toLong() else pos), color = Dim, fontSize = 12.sp)
+                        Text(if (loading) "Memuat…" else fmt(dur), color = Dim, fontSize = 12.sp)
+                    }
+                }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { controller?.shuffleModeEnabled = !shuffle }) {
+                        Icon(Icons.Default.Shuffle, null, tint = if (shuffle) Fg else Dim)
+                    }
+                    IconButton(onClick = { controller?.seekToPrevious() }) {
+                        Icon(Icons.Default.SkipPrevious, null, tint = Fg, modifier = Modifier.size(36.dp))
+                    }
+                    Box(
+                        Modifier.size(72.dp)
+                            .glow(16.dp, 100.dp, 0.5f)
+                            .clip(CircleShape)
+                            .background(Fg)
+                            .clickable { togglePlay() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            null, tint = Ink, modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    IconButton(onClick = { controller?.seekToNext() }) {
+                        Icon(Icons.Default.SkipNext, null, tint = Fg, modifier = Modifier.size(36.dp))
+                    }
+                    IconButton(onClick = {
+                        controller?.repeatMode = when (repeat) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                    }) {
+                        Icon(
+                            if (repeat == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            null, tint = if (repeat != Player.REPEAT_MODE_OFF) Fg else Dim
+                        )
+                    }
+                }
+            }
+            item { SectionTitle("Antrean berikutnya") }
+            items(queue) { (index, item) ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { controller?.seekTo(index, 0L); controller?.play() }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Cover(item.mediaMetadata.artworkUri?.toString(), Modifier.size(44.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            item.mediaMetadata.title?.toString() ?: "", color = Fg, fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            item.mediaMetadata.artist?.toString() ?: "", color = Dim, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
