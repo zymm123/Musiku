@@ -415,6 +415,7 @@ class MainActivity : ComponentActivity() {
         saveBool("eqOn", on)
     }
 
+    @JvmName("applyEqOn")
     private fun setBand(i: Int, v: Int) {
         try { eq?.setBandLevel(i.toShort(), v.toShort()) } catch (e: Exception) {}
         eqLevels = eqLevels.toMutableList().also { it[i] = v }
